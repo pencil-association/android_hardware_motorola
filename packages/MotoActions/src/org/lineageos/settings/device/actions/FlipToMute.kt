@@ -34,6 +34,7 @@ class FlipToMute(
     private var isEnabled = false
     private var isFlatDown = false
     private var isStowed = false
+    private var isMutedByUs = false
     private var filter = notificationManager.currentInterruptionFilter
 
     override fun updateState() {
@@ -43,6 +44,10 @@ class FlipToMute(
         }
         if (enabled) {
             Log.d(TAG, "Enabling")
+            isFlatDown = false
+            isStowed = false
+            isMutedByUs = false
+            filter = notificationManager.currentInterruptionFilter
             sensorHelper.registerListener(flatDownSensor, flatDownListener)
             sensorHelper.registerListener(stowSensor, stowListener)
             context.registerReceiver(
@@ -54,6 +59,10 @@ class FlipToMute(
             sensorHelper.unregisterListener(flatDownListener)
             sensorHelper.unregisterListener(stowListener)
             context.unregisterReceiver(receiver)
+            if (isMutedByUs) {
+                notificationManager.setInterruptionFilter(filter)
+                isMutedByUs = false
+            }
         }
         isEnabled = enabled
     }
@@ -81,18 +90,21 @@ class FlipToMute(
         }
 
     private fun sensorChange() {
-        Log.d(TAG, "event: $isFlatDown mIsStowed=$isStowed")
+        Log.d(TAG, "event: flatDown=$isFlatDown stowed=$isStowed mutedByUs=$isMutedByUs")
 
         when {
-            isFlatDown && isStowed -> {
+            isFlatDown && !isMutedByUs -> {
+                filter = notificationManager.currentInterruptionFilter
+                isMutedByUs = true
                 notificationManager.setInterruptionFilter(
-                    NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                    NotificationManager.INTERRUPTION_FILTER_ALARMS
                 )
-                Log.d(TAG, "Interrupt filter: Allow priority")
+                Log.d(TAG, "Interrupt filter: Alarms only (saved=$filter)")
             }
-            !isFlatDown -> {
+            !isFlatDown && isMutedByUs -> {
+                isMutedByUs = false
                 notificationManager.setInterruptionFilter(filter)
-                Log.d(TAG, "Interrupt filter: Restore")
+                Log.d(TAG, "Interrupt filter: Restore ($filter)")
             }
         }
     }
@@ -100,9 +112,15 @@ class FlipToMute(
     private val receiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (!isFlatDown && !isStowed) {
-                    filter = notificationManager.currentInterruptionFilter
-                    Log.d(TAG, "Interrupt filter: Backup")
+                val current = notificationManager.currentInterruptionFilter
+                if (!isMutedByUs) {
+                    filter = current
+                    Log.d(TAG, "Interrupt filter: Backup ($filter)")
+                } else if (current != NotificationManager.INTERRUPTION_FILTER_ALARMS) {
+                    // User changed DND manually while face-down; don't clobber it on pickup.
+                    filter = current
+                    isMutedByUs = false
+                    Log.d(TAG, "Interrupt filter: Manual override ($filter)")
                 }
             }
         }
